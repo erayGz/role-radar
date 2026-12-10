@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4f7fb" />
+    <title>@ViewData["Title"] · Role Radar</title>
+    <link rel="stylesheet" href="~/css/radar.css" asp-append-version="true" />
+    <script defer src="~/js/radar.js" asp-append-version="true"></script>
+</head>
+<body>
+    <a class="skip-link" href="#content">Skip to content</a>
+    <div class="shell">
+        <aside class="sidebar">
+            <a class="brand" asp-page="/Index">
+                <span class="brand-mark" aria-hidden="true"><i></i></span>
+                <span>Role Radar<small>Job discovery</small></span>
+            </a>
+            <nav class="navigation" aria-label="Main navigation">
+                <a asp-page="/Index" asp-fragment="search" class="@(Context.Request.Path == "/" ? "current" : "")">
+                    <span class="nav-icon" aria-hidden="true">⌕</span> Find jobs
+                </a>
+                <a asp-page="/Index" asp-fragment="cv" data-open-profile>
+                    <span class="nav-icon" aria-hidden="true">▤</span> CV &amp; skills
+                </a>
+            </nav>
+        </aside>
+        <main class="main" id="content">
+            @RenderBody()
+        </main>
+    </div>
+</body>
+</html>

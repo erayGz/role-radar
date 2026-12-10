@@ -1,0 +1,189 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Find jobs";
+    var culture = System.Globalization.CultureInfo.InvariantCulture;
+}
+
+<header class="dashboard-hero">
+    <div>
+        <h1>Find your next role.</h1>
+        <p>Find live job listings by location, role, or the skills in your CV.</p>
+        <div class="page-actions">
+            <a class="button button-primary" href="#search">Search jobs</a>
+            <a class="button button-outline" href="#cv" data-open-profile>Match my CV</a>
+        </div>
+    </div>
+    <div class="hero-radar" aria-hidden="true"><i></i><b></b><em></em><span></span></div>
+</header>
+
+<form class="search-panel" id="search" method="post" asp-page="/Index" enctype="multipart/form-data" aria-label="Job search filters">
+    <input type="hidden" name="Search.ShownLimit" value="@Model.ShownLimit" />
+    <div class="search-fields">
+        <div class="field keyword-field">
+            <label asp-for="Search.Keywords">Keywords</label>
+            <input asp-for="Search.Keywords" maxlength="120" type="search" placeholder="e.g. .NET, Python, Berlin" />
+            <span asp-validation-for="Search.Keywords" class="field-error"></span>
+        </div>
+        <div class="field">
+            <label asp-for="Search.Country">Country</label>
+            <select asp-for="Search.Country" asp-items="JobCatalog.CountryOptions()"><option value="">All countries</option></select>
+            <span asp-validation-for="Search.Country" class="field-error"></span>
+        </div>
+        <div class="field">
+            <label asp-for="Search.Role">Role</label>
+            <select asp-for="Search.Role">
+                <option value="">All roles</option>
+                @foreach (var role in JobExtractor.Roles)
+                {
+                    <option value="@role">@role</option>
+                }
+            </select>
+            <span asp-validation-for="Search.Role" class="field-error"></span>
+        </div>
+        <div class="field">
+            <label asp-for="Search.WorkSetup">Work setup</label>
+            <select asp-for="Search.WorkSetup">
+                <option value="">Any setup</option>
+                <option value="remote">Remote</option>
+                <option value="local">On-site / hybrid</option>
+            </select>
+            <span asp-validation-for="Search.WorkSetup" class="field-error"></span>
+        </div>
+    </div>
+
+    <details class="profile-panel" id="cv" open="@(Model.ProfileOpen ? "open" : null)">
+        <summary><strong>CV &amp; skills</strong><span>Optional</span></summary>
+        <div class="profile-body">
+            <div class="field">
+                <label asp-for="Resume">Upload your CV</label>
+                <input asp-for="Resume" type="file" accept=".pdf,.docx,.txt" aria-describedby="cv-file-hint" />
+                <span id="cv-file-hint" class="field-hint">PDF, DOCX or TXT. Up to 3 MB.</span>
+                <span asp-validation-for="Resume" class="field-error"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Search.Skills">Or enter your skills</label>
+                <input asp-for="Search.Skills" maxlength="2000" placeholder="e.g. C#, PostgreSQL, Docker" />
+                <span asp-validation-for="Search.Skills" class="field-error"></span>
+            </div>
+            <div class="field profile-text">
+                <label asp-for="Search.CvText">Or paste CV text</label>
+                <textarea asp-for="Search.CvText" maxlength="@ResumeReader.MaximumText" rows="3" placeholder="Paste your experience or skills section"></textarea>
+                <span asp-validation-for="Search.CvText" class="field-error"></span>
+            </div>
+            <p class="field-hint profile-text">Your CV is processed in this app and is never sent to job sites.</p>
+        </div>
+    </details>
+
+    <div class="search-actions">
+        <button class="button button-primary" type="submit">Find jobs</button>
+        @if (Model.HasFilters || !ViewData.ModelState.IsValid)
+        {
+            <a class="button button-quiet" asp-page="/Index" asp-fragment="search">Clear search</a>
+        }
+    </div>
+</form>
+
+@if (ViewData.ModelState.IsValid)
+{
+    <section class="results" id="results" data-search-complete="@(Model.HttpContext.Request.Method == "POST" ? "true" : null)" aria-labelledby="results-heading">
+        <header class="results-header">
+            <div>
+                <h2 id="results-heading">@(Model.Profile.Count > 0 ? "Recommended for you" : "Job listings")</h2>
+                <p>@(Model.Profile.Count > 0 ? "Ranked by overlap with your skills and the listing’s requirements." : "Browse recent listings from our connected job sources.")</p>
+            </div>
+            <span class="result-count">@Model.ResultCount @(Model.ResultCount == 1 ? "job" : "jobs")</span>
+        </header>
+
+        @if (Model.Sources.Any(source => source.Unavailable))
+        {
+            <p class="notice" role="status">
+                @(string.Join(", ", Model.Sources.Where(source => source.Unavailable).Select(source => source.Name))) could not refresh.
+                @if (Model.Sources.Any(source => source.Unavailable && source.UpdatedAt.HasValue))
+                {
+                    <text>Recent cached listings are included.</text>
+                }
+            </p>
+        }
+
+        @if (Model.Results.Count == 0)
+        {
+            <div class="results-empty">
+                <h3>@(Model.Sources.All(source => source.Unavailable && !source.UpdatedAt.HasValue) ? "Job sources are temporarily unavailable" : "No jobs matched this search")</h3>
+                <p>@(Model.HasFilters ? "Broaden the location or remove a filter to see more listings." : "Check back when the next listings are available.")</p>
+            </div>
+        }
+        else
+        {
+            <ul class="job-list">
+                @foreach (var recommendation in Model.Results)
+                {
+                    var job = recommendation.Job;
+                    var excerpt = IndexModel.Excerpt(job.Description);
+                    <li class="job-card" data-job-source="@job.Source">
+                        <div class="job-card-content">
+                            <h3>@job.Title</h3>
+                            <p class="employer">@job.Company</p>
+                            <ul class="job-meta" aria-label="Job details">
+                                @if (job.Remote)
+                                {
+                                    <li><span class="remote-pill">Remote</span></li>
+                                }
+                                @if (job.Location.Length > 0)
+                                {
+                                    <li>@job.Location</li>
+                                }
+                                @if (!job.Remote && job.Location.Length == 0)
+                                {
+                                    <li>Location unspecified</li>
+                                }
+                                @if (job.Role.Length > 0)
+                                {
+                                    <li>@job.Role</li>
+                                }
+                            </ul>
+                            @if (excerpt.Length > 0)
+                            {
+                                <p class="job-excerpt">@excerpt</p>
+                            }
+                            @if (recommendation.MatchedSkills.Length > 0)
+                            {
+                                <ul class="matched-skills" aria-label="Matching skills">
+                                    <li class="match-label">@recommendation.MatchedSkills.Length matching @(recommendation.MatchedSkills.Length == 1 ? "skill" : "skills")</li>
+                                    @foreach (var skill in recommendation.MatchedSkills.Take(6))
+                                    {
+                                        <li class="skill-pill">@skill</li>
+                                    }
+                                    @if (recommendation.MatchedSkills.Length > 6)
+                                    {
+                                        <li class="skill-pill">+@(recommendation.MatchedSkills.Length - 6)</li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+                        <div class="job-card-action">
+                            @if (job.Posted is { } posted)
+                            {
+                                <time datetime="@posted.ToString("yyyy-MM-dd", culture)">@posted.ToString("MMM d, yyyy", culture)</time>
+                            }
+                            <a class="button button-outline" href="@job.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">
+                                View on @job.Source <span aria-hidden="true">↗</span>
+                            </a>
+                        </div>
+                    </li>
+                }
+            </ul>
+            @if (Model.Results.Count < Model.ResultCount)
+            {
+                <div class="more-jobs"><button class="button button-outline" type="submit" form="search" name="showMore" value="true">Show more jobs</button></div>
+            }
+        }
+        @if (Model.Sources.Count > 0)
+        {
+            <p class="sources-note">Sources include <a href="https://www.arbeitnow.com/" target="_blank" rel="noopener noreferrer">Arbeitnow</a>,
+                <a href="https://jobicy.com/" target="_blank" rel="noopener noreferrer">Jobicy</a>, and
+                <a href="https://remotive.com/" target="_blank" rel="noopener noreferrer">Remotive</a>.
+                Check the original posting for availability and eligibility.</p>
+        }
+    </section>
+}
