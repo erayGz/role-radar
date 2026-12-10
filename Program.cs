@@ -1,7 +1,22 @@
 using JobRadar.Services;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
+var renderHost = builder.Configuration["RENDER_EXTERNAL_HOSTNAME"];
+if (!string.IsNullOrEmpty(renderHost))
+{
+    builder.Configuration["AllowedHosts"] = $"{builder.Configuration["AllowedHosts"]};{renderHost}";
+    builder.Services.AddAntiforgery(options => options.Cookie.SecurePolicy = CookieSecurePolicy.Always);
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        // Render terminates TLS before forwarding to the container's internal port.
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+}
+
 builder.Services.AddRazorPages();
 builder.Services.AddSingleton<JobFeeds>();
 builder.Services.AddHttpClient("JobFeeds", client =>
@@ -22,12 +37,19 @@ if (OperatingSystem.IsWindows())
 }
 
 var app = builder.Build();
+if (!string.IsNullOrEmpty(renderHost))
+{
+    app.UseForwardedHeaders();
+    app.UseHsts();
+}
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error");
 }
 
 app.UseStaticFiles();
+app.MapGet("/healthz", () => Results.Text("ok"));
 app.MapGet("/Job", () => Results.Redirect("/"));
 app.MapRazorPages();
 app.Run();
