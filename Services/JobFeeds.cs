@@ -11,12 +11,16 @@ public sealed class JobFeeds(IHttpClientFactory clients, ILogger<JobFeeds> logge
         RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
     private static readonly Regex LineBreaks = new(@"</?(?:p|div|li|h[1-6]|br|section|tr)\b[^>]*>",
         RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-    private static readonly Regex Tags = new("<[^>]+>", RegexOptions.NonBacktracking);
+    private static readonly Regex Tags = new("""<!--[\s\S]*?-->|<![a-z][^>]*>|</?[a-z][a-z0-9:_-]*(?:\s+(?:[^"'<>]|"[^"]*"|'[^']*')*)?\s*/?>""",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
     private static readonly Regex InlineWhitespace = new(@"[^\S\n]+", RegexOptions.NonBacktracking);
     private readonly Feed[] feeds =
     [
-        new("Arbeitnow", "https://www.arbeitnow.com/api/job-board-api", "data", TimeSpan.FromMinutes(20), ReadArbeitnow),
+        new("Arbeitnow", "https://www.arbeitnow.com/api/job-board-api", "data", TimeSpan.FromHours(1), ReadArbeitnow),
+        new("Arbeitnow additional listings", "https://www.arbeitnow.com/api/job-board-api?page=2", "data", TimeSpan.FromHours(1), ReadArbeitnow),
+        new("Arbeitnow older listings", "https://www.arbeitnow.com/api/job-board-api?page=3", "data", TimeSpan.FromHours(1), ReadArbeitnow),
         new("Jobicy", "https://jobicy.com/api/jobs?count=100", "jobs", TimeSpan.FromMinutes(20), ReadJobicy),
+        new("Jobicy early-career listings", "https://jobicy.com/api/jobs?count=100&level=entry-level,junior", "jobs", TimeSpan.FromMinutes(20), ReadJobicy),
         new("Remotive", "https://remotive.com/api/remote-jobs", "jobs", TimeSpan.FromHours(6), ReadRemotive)
     ];
 
@@ -94,7 +98,7 @@ public sealed class JobFeeds(IHttpClientFactory clients, ILogger<JobFeeds> logge
         }
 
         return Build("Arbeitnow", link, Text(item, "title"), Text(item, "company_name"), Text(item, "location"),
-            Text(item, "description"), Labels(item, "tags"), remote, posted, market);
+            Text(item, "description"), Labels(item, "tags"), remote, posted, market, Labels(item, "job_types"));
     }
 
     private static JobListing? ReadJobicy(JsonElement item)
@@ -104,7 +108,8 @@ public sealed class JobFeeds(IHttpClientFactory clients, ILogger<JobFeeds> logge
             return null;
         }
         return Build("Jobicy", Link(item, "jobicy.com"), Text(item, "jobTitle"), Text(item, "companyName"),
-            Text(item, "jobGeo"), Text(item, "jobDescription"), Labels(item, "jobIndustry"), true, Date(item, "pubDate"));
+            Text(item, "jobGeo"), Text(item, "jobDescription"), Labels(item, "jobIndustry"), true, Date(item, "pubDate"),
+            level: Text(item, "jobLevel"));
     }
 
     private static JobListing? ReadRemotive(JsonElement item) =>
@@ -113,7 +118,7 @@ public sealed class JobFeeds(IHttpClientFactory clients, ILogger<JobFeeds> logge
             true, Date(item, "publication_date"));
 
     private static JobListing? Build(string source, Uri? link, string title, string company, string location,
-        string html, string tags, bool remote, DateTimeOffset? posted, string? fallbackMarket = null)
+        string html, string tags, bool remote, DateTimeOffset? posted, string? fallbackMarket = null, string level = "")
     {
         title = WebUtility.HtmlDecode(title).Trim();
         if (link is null || title.Length == 0)
@@ -126,15 +131,22 @@ public sealed class JobFeeds(IHttpClientFactory clients, ILogger<JobFeeds> logge
         var (required, preferred) = JobExtractor.ExtractSkills(description);
         var listedSkills = JobExtractor.ReadKnownSkills($"{title}\n{tags}\n{description}");
         return new(source, link, title, WebUtility.HtmlDecode(company).Trim(), location, remote, posted,
-            countryCodes, JobExtractor.RoleFor(title), description, tags, listedSkills, required, preferred);
+            countryCodes, JobExtractor.RoleFor(title), description, tags, listedSkills, required, preferred,
+            JobExperience.FromListing(title, level, description));
     }
 
     private static string PlainText(string html)
     {
         html = html[..Math.Min(html.Length, 100_000)];
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var decoded = WebUtility.HtmlDecode(html);
+            if (decoded == html) break;
+            html = decoded;
+        }
         var text = InvisibleHtml.Replace(html, "");
         text = Tags.Replace(LineBreaks.Replace(text, "\n"), " ");
-        return InlineWhitespace.Replace(WebUtility.HtmlDecode(text).Replace("\r\n", "\n"), " ").Trim();
+        return InlineWhitespace.Replace(text.Replace("\r\n", "\n"), " ").Trim();
     }
 
     private static Uri? Link(JsonElement item, params string[] domains)
@@ -171,4 +183,4 @@ public sealed record FeedSnapshot(string Name, IReadOnlyList<JobListing> Jobs, D
 
 public sealed record JobListing(string Source, Uri Link, string Title, string Company, string Location, bool Remote,
     DateTimeOffset? Posted, IReadOnlySet<string> Markets, string Role, string Description, string Tags, string[] Skills,
-    string[] RequiredSkills, string[] PreferredSkills);
+    string[] RequiredSkills, string[] PreferredSkills, JobExperience Experience);

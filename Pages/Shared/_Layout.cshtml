@@ -7,6 +7,7 @@
     <title>@ViewData["Title"] · Role Radar</title>
     <link rel="stylesheet" href="~/css/radar.css" asp-append-version="true" />
     <script defer src="~/js/radar.js" asp-append-version="true"></script>
+    <script defer src="~/js/application-tracker.js" asp-append-version="true"></script>
 </head>
 <body>
     <a class="skip-link" href="#content">Skip to content</a>
@@ -17,11 +18,14 @@
                 <span>Role Radar<small>Job discovery</small></span>
             </a>
             <nav class="navigation" aria-label="Main navigation">
-                <a asp-page="/Index" asp-fragment="search" class="@(Context.Request.Path == "/" ? "current" : "")">
+                <a asp-page="/Index" asp-fragment="search" aria-current="@(Context.Request.Path == "/" ? "location" : null)">
                     <span class="nav-icon" aria-hidden="true">⌕</span> Find jobs
                 </a>
                 <a asp-page="/Index" asp-fragment="cv" data-open-profile>
                     <span class="nav-icon" aria-hidden="true">▤</span> CV &amp; skills
+                </a>
+                <a asp-page="/Index" asp-fragment="applications">
+                    <span class="nav-icon" aria-hidden="true">✓</span> Applications
                 </a>
             </nav>
         </aside>

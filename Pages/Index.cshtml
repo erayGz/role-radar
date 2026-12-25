@@ -19,6 +19,7 @@
 
 <form class="search-panel" id="search" method="post" asp-page="/Index" enctype="multipart/form-data" aria-label="Job search filters">
     <input type="hidden" name="Search.ShownLimit" value="@Model.ShownLimit" />
+    <input type="hidden" asp-for="ResumeState" />
     <div class="search-fields">
         <div class="field keyword-field">
             <label asp-for="Search.Keywords">Keywords</label>
@@ -55,6 +56,10 @@
     <details class="profile-panel" id="cv" open="@(Model.ProfileOpen ? "open" : null)">
         <summary><strong>CV &amp; skills</strong><span>Optional</span></summary>
         <div class="profile-body">
+            @if (Model.CvNotice is not null)
+            {
+                <p class="notice profile-text" role="status">@Model.CvNotice</p>
+            }
             <div class="field">
                 <label asp-for="Resume">Upload your CV</label>
                 <input asp-for="Resume" type="file" accept=".pdf,.docx,.txt" aria-describedby="cv-file-hint" />
@@ -62,15 +67,46 @@
                 <span asp-validation-for="Resume" class="field-error"></span>
             </div>
             <div class="field">
-                <label asp-for="Search.Skills">Or enter your skills</label>
+                <label asp-for="Search.Skills">Skills you list</label>
                 <input asp-for="Search.Skills" maxlength="2000" placeholder="e.g. C#, PostgreSQL, Docker" />
                 <span asp-validation-for="Search.Skills" class="field-error"></span>
             </div>
             <div class="field profile-text">
                 <label asp-for="Search.CvText">Or paste CV text</label>
-                <textarea asp-for="Search.CvText" maxlength="@ResumeReader.MaximumText" rows="3" placeholder="Paste your experience or skills section"></textarea>
+                <textarea asp-for="Search.CvText" maxlength="@ResumeReader.MaximumText" rows="4" placeholder="Paste your work experience, internships, projects, and skills"></textarea>
                 <span asp-validation-for="Search.CvText" class="field-error"></span>
             </div>
+            <div class="field">
+                <label asp-for="Search.ProfessionalMonths">Professional experience in months</label>
+                <input asp-for="Search.ProfessionalMonths" type="number" min="0" max="600" step="1"
+                       placeholder="Calculate from CV" aria-describedby="experience-hint" />
+                <span id="experience-hint" class="field-hint">Enter 0 if your experience is from internships and projects. A value here overrides the CV estimate.</span>
+                <span asp-validation-for="Search.ProfessionalMonths" class="field-error"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Search.ProjectSkills">Technologies used in projects</label>
+                <input asp-for="Search.ProjectSkills" maxlength="2000" placeholder="e.g. ASP.NET Core, Python, React" />
+                <span class="field-hint">Project and internship skills carry more weight than listed skills alone.</span>
+                <span asp-validation-for="Search.ProjectSkills" class="field-error"></span>
+            </div>
+            <label class="stretch-option profile-text">
+                <input asp-for="Search.IncludeStretch" />
+                <span>Include early-career roles up to one year above my experience</span>
+            </label>
+            @if (Model.Cv is { } cv)
+            {
+                <section class="cv-summary profile-text" aria-label="CV summary">
+                    <div class="cv-summary-header">
+                        <h2>CV summary</h2>
+                        <button class="button button-outline" name="clearCv" value="true" type="submit">Remove CV</button>
+                    </div>
+                    <dl class="cv-facts">
+                        <div><dt>Professional experience detected</dt><dd>@cv.ProfessionalMonths months</dd></div>
+                        <div><dt>Internships detected</dt><dd>@cv.Internships</dd></div>
+                        <div><dt>Project technologies</dt><dd>@(cv.ProjectSkills.Length == 0 ? "None detected" : string.Join(", ", cv.ProjectSkills))</dd></div>
+                    </dl>
+                </section>
+            }
             <p class="field-hint profile-text">Your CV is processed in this app and is never sent to job sites.</p>
         </div>
     </details>
@@ -89,8 +125,12 @@
     <section class="results" id="results" data-search-complete="@(Model.HttpContext.Request.Method == "POST" ? "true" : null)" aria-labelledby="results-heading">
         <header class="results-header">
             <div>
-                <h2 id="results-heading">@(Model.Profile.Count > 0 ? "Recommended for you" : "Job listings")</h2>
-                <p>@(Model.Profile.Count > 0 ? "Ranked by overlap with your skills and the listing’s requirements." : "Browse recent listings from our connected job sources.")</p>
+                <h2 id="results-heading">@(Model.Profile.Count > 0 || Model.ProfessionalMonths.HasValue ? "Recommended for you" : "Job listings")</h2>
+                <p>@(Model.Profile.Count > 0 ? "Ranked using where you used each skill and what the listing asks for." : "Browse recent listings from our connected job sources.")</p>
+                @if (Model.ProfessionalMonths is int months)
+                {
+                    <p class="experience-filter">Experience filter: @months professional months. Internships and projects count toward skills.</p>
+                }
             </div>
             <span class="result-count">@Model.ResultCount @(Model.ResultCount == 1 ? "job" : "jobs")</span>
         </header>
@@ -110,7 +150,26 @@
         {
             <div class="results-empty">
                 <h3>@(Model.Sources.All(source => source.Unavailable && !source.UpdatedAt.HasValue) ? "Job sources are temporarily unavailable" : "No jobs matched this search")</h3>
-                <p>@(Model.HasFilters ? "Broaden the location or remove a filter to see more listings." : "Check back when the next listings are available.")</p>
+                @if (Model.Alternatives.Count > 0)
+                {
+                    <p>See available matches while keeping your CV and experience settings.</p>
+                    <div class="broaden-actions">
+                        @foreach (var alternative in Model.Alternatives)
+                        {
+                            <button class="button button-outline" name="broaden" value="@alternative.Filter" form="search">
+                                @alternative.Label · @alternative.Count @(alternative.Count == 1 ? "job" : "jobs")
+                            </button>
+                        }
+                    </div>
+                }
+                else if (Model.HasFilters)
+                {
+                    <p>Review your experience estimate and add any relevant skills the CV summary missed.</p>
+                }
+                else
+                {
+                    <p>Check back when the next listings are available.</p>
+                }
             </div>
         }
         else
@@ -122,14 +181,20 @@
                     var excerpt = IndexModel.Excerpt(job.Description);
                     <li class="job-card" data-job-source="@job.Source">
                         <div class="job-card-content">
-                            <h3>@job.Title</h3>
+                            <div class="job-title-row">
+                                <h3>@job.Title</h3>
+                                @if (recommendation.Tier != MatchTier.None)
+                                {
+                                    <span class="match-tier match-tier-@recommendation.Tier.ToString().ToLowerInvariant()">@recommendation.Tier match</span>
+                                }
+                            </div>
                             <p class="employer">@job.Company</p>
                             <ul class="job-meta" aria-label="Job details">
                                 @if (job.Remote)
                                 {
                                     <li><span class="remote-pill">Remote</span></li>
                                 }
-                                @if (job.Location.Length > 0)
+                                @if (job.Location.Length > 0 && !(job.Remote && job.Location.Equals("Remote", StringComparison.OrdinalIgnoreCase)))
                                 {
                                     <li>@job.Location</li>
                                 }
@@ -140,6 +205,14 @@
                                 @if (job.Role.Length > 0)
                                 {
                                     <li>@job.Role</li>
+                                }
+                                @if (job.Experience.Level is { } level)
+                                {
+                                    <li><span class="level-pill">@level</span></li>
+                                }
+                                @if (job.Experience.MinimumYears is > 0)
+                                {
+                                    <li>@(job.Experience.MinimumYears)+ years requested</li>
                                 }
                             </ul>
                             @if (excerpt.Length > 0)
@@ -152,7 +225,7 @@
                                     <li class="match-label">@recommendation.MatchedSkills.Length matching @(recommendation.MatchedSkills.Length == 1 ? "skill" : "skills")</li>
                                     @foreach (var skill in recommendation.MatchedSkills.Take(6))
                                     {
-                                        <li class="skill-pill">@skill</li>
+                                        <li class="skill-pill">@skill.Name <small>· @skill.Evidence.ToString().ToLowerInvariant()</small></li>
                                     }
                                     @if (recommendation.MatchedSkills.Length > 6)
                                     {
@@ -160,13 +233,37 @@
                                     }
                                 </ul>
                             }
+                            @if (recommendation.RelatedSkills.Length > 0)
+                            {
+                                <ul class="matched-skills" aria-label="Related skills">
+                                    <li class="match-label related-label">Related skills</li>
+                                    @foreach (var skill in recommendation.RelatedSkills.Take(3))
+                                    {
+                                        <li class="skill-pill related-pill">@skill.ProfileSkill <span aria-label="relates to">→</span> @skill.ListingSkill</li>
+                                    }
+                                </ul>
+                            }
+                            @if (recommendation.Tier != MatchTier.None && (job.RequiredSkills.Length > 0 || recommendation.MonthsShort > 0))
+                            {
+                                <p class="match-details">
+                                    @if (job.RequiredSkills.Length > 0)
+                                    {
+                                        <span>@recommendation.RequiredMatches of @job.RequiredSkills.Length detected required skills match directly.</span>
+                                    }
+                                    @if (recommendation.MonthsShort > 0)
+                                    {
+                                        <span class="experience-gap">Experience gap of @recommendation.MonthsShort @(recommendation.MonthsShort == 1 ? "month" : "months").</span>
+                                    }
+                                </p>
+                            }
                         </div>
                         <div class="job-card-action">
                             @if (job.Posted is { } posted)
                             {
                                 <time datetime="@posted.ToString("yyyy-MM-dd", culture)">@posted.ToString("MMM d, yyyy", culture)</time>
                             }
-                            <a class="button button-outline" href="@job.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">
+                            <span class="tracking-status" data-job-status hidden></span>
+                            <a class="button button-outline" href="@job.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer" data-open-job>
                                 View on @job.Source <span aria-hidden="true">↗</span>
                             </a>
                         </div>
@@ -187,3 +284,31 @@
         }
     </section>
 }
+
+<section class="results" id="applications" aria-labelledby="applications-heading">
+    <header class="results-header">
+        <div>
+            <h2 id="applications-heading">Application tracker</h2>
+            <p>Your opened listings and application statuses are saved in this browser.</p>
+        </div>
+        <span class="result-count" data-application-count hidden></span>
+    </header>
+    <div class="results-empty" data-application-empty>
+        <h3>No listings opened yet</h3>
+        <p>Open a listing to start tracking it here.</p>
+    </div>
+    <ul class="job-list" data-applications aria-label="Tracked listings"></ul>
+    <p class="notice" data-tracking-error role="status" hidden></p>
+</section>
+
+<dialog class="application-dialog" aria-labelledby="application-question" aria-describedby="application-job">
+    <form method="dialog">
+        <h2 id="application-question">Did you apply for this job?</h2>
+        <p id="application-job"></p>
+        <div class="application-actions">
+            <button type="submit" class="button button-quiet" value="later" autofocus>Decide later</button>
+            <button type="submit" class="button button-outline" value="not-applied">Not yet</button>
+            <button type="submit" class="button button-primary" value="applied">Yes, I applied</button>
+        </div>
+    </form>
+</dialog>
